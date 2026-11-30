@@ -26,12 +26,12 @@ cp .dev.vars.example .dev.vars     # Windows: copy .dev.vars.example .dev.vars
 2. Isi `.dev.vars`:
    - `DATABASE_URL` = connection string tadi
    - `JWT_SECRET` = string acak panjang, mis. hasil `node -e "console.log(crypto.randomUUID()+crypto.randomUUID())"`
-   - `ADMIN_*` dan `STAFF_*` = akun awal (password minimal 8 karakter)
+   - `OWNER_*` (Pemilik), `ADMIN_*` (Admin Tim Developer), dan `STAFF_*` (Staff) = akun awal (password minimal 8 karakter; baris yang tidak diisi dilewati)
 3. Buat tabel dan akun awal:
 ```bash
 npm run db:sample    # tabel + akun + contoh menu (atau npm run db:init tanpa contoh menu)
 ```
-4. Setelah akun terbuat, **hapus baris `ADMIN_*` dan `STAFF_*`** dari `.dev.vars`.
+4. Setelah akun terbuat, **hapus baris `OWNER_*`, `ADMIN_*`, dan `STAFF_*`** dari `.dev.vars`.
 
 ## 3. Jalankan lokal
 ```bash
@@ -55,13 +55,22 @@ Info UMKM (nama, alamat, jam, kontak, zona waktu) diubah di blok `[vars]` pada `
 Salin proyek, ganti `name` dan `[vars]` di `wrangler.toml`, buat project Neon baru, ulangi langkah 2 dan 4.
 
 ## Hak akses
-| Fitur | Pelanggan | Penjaga | Admin |
-|---|---|---|---|
-| Lihat katalog, kirim pesanan | ✔ | ✔ | ✔ |
-| Pesanan, pembayaran, riwayat | – | ✔ | ✔ |
-| CRUD menu dan kategori | – | ✔ | ✔ |
-| Detail akun, ubah password sendiri (About) | – | ✔ | ✔ |
-| Buku keuangan, ekspor Excel, Sampah, jumlah meja | – | – | ✔ |
+| Fitur | Pelanggan | Pegawai | Staff | Pemilik dan Admin |
+|---|---|---|---|---|
+| Lihat katalog, kirim pesanan | ✔ | – | – | – |
+| Lihat menu (tanpa mengubah) | ✔ | ✔ | ✔ | ✔ |
+| Management: Pesanan, Pembayaran | – | ✔ | ✔ | ✔ |
+| Riwayat (daftar transaksi, lihat saja) | – | ✔ | ✔ | ✔ |
+| Detail akun dan ubah password sendiri (About) | – | ✔ | ✔ | ✔ |
+| Tambah, ubah, hapus menu dan kategori | – | – | ✔ | ✔ |
+| Buku Keuangan dan ekspor Excel | – | – | ✔ | ✔ |
+| Sampah (pulihkan, hapus permanen) | – | – | ✔ | ✔ |
+| Jumlah meja | – | – | ✔ | ✔ |
+| Upload, ganti, hapus gambar QRIS | – | – | – | ✔ |
+
+Role di database: `pegawai` = Pegawai, `penjaga` = Staff, `pemilik` = Pemilik, `admin` = Admin (Tim Developer).
+Pemilik dan Admin adalah akun yang terpisah dengan hak akses yang sama; Admin (Tim Developer) membantu bila Pemilik kesulitan mengelola QRIS.
+Setelah memperbarui kode ke versi ini, jalankan `npm run db:init` sekali (aman diulang) agar database menerima role `pemilik`.
 
 ## Keamanan yang sudah ada
 - Password di-hash PBKDF2-SHA256; sesi memakai cookie `HttpOnly; Secure; SameSite=Strict`, masa berlaku 12 jam.
@@ -89,19 +98,20 @@ Admin: `GET /api/staff/finance|finance/export|trash`, `PUT /api/staff/qris`, `PO
 
 ## Mengelola akun (tanpa UI)
 Akun dikelola lewat terminal memakai `scripts/users.mjs` (database mengikuti `DATABASE_URL` di `.dev.vars`).
-Tiga jenis akun dipetakan ke dua tingkat akses: **Pemilik** dan **Admin (Tim Developer)** = role `admin`, **Staff** = role `penjaga`.
+Empat jenis akun: **Pemilik** = role `pemilik`, **Admin (Tim Developer)** = role `admin` (hak sama dengan Pemilik), **Staff** = role `penjaga`, **Pegawai** = role `pegawai`.
 ```bash
 npm run user -- list
 npm run user -- add --name "Pak Budi" --email budi@contoh.id --role pemilik       # password acak dicetak sekali
 npm run user -- add --name "Tim Developer" --email dev@contoh.id --role developer
 npm run user -- add --name "Staff 1" --email staff1@contoh.id --role staff
-npm run user -- update --email budi@contoh.id --name "Budi Santoso" --role admin
+npm run user -- add --name "Pegawai 1" --email pegawai1@contoh.id --role pegawai
+npm run user -- update --email budi@contoh.id --name "Budi Santoso" --role pemilik
 npm run user -- passwd --email budi@contoh.id           # reset password + cabut semua sesi
 npm run user -- unlock --email budi@contoh.id           # buka kunci login (setelah 5x salah)
 npm run user -- logout --email budi@contoh.id           # paksa keluar semua perangkat
 npm run user -- delete --email staff1@contoh.id --yes
 ```
-Skrip menolak menghapus atau menurunkan satu-satunya akun admin.
+Skrip menolak menghapus atau menurunkan satu-satunya akun pemilik/admin.
 
 ## Deploy ulang setelah perubahan
 - **Manual:** `npm run deploy` (aktif dalam hitungan detik; secret tetap tersimpan, tidak perlu diisi ulang).

@@ -1,7 +1,7 @@
 // Kelola akun lewat source code (tanpa UI). Jalankan dari folder proyek:
 //   npm run user -- list
-//   npm run user -- add --name "Nama" --email a@b.id --role admin|staff [--password ...]
-//   npm run user -- update --email a@b.id [--name "Baru"] [--new-email c@d.id] [--role admin|staff]
+//   npm run user -- add --name "Nama" --email a@b.id --role admin|staff|pegawai [--password ...]
+//   npm run user -- update --email a@b.id [--name "Baru"] [--new-email c@d.id] [--role admin|staff|pegawai]
 //   npm run user -- passwd --email a@b.id [--password ...]
 //   npm run user -- unlock --email a@b.id
 //   npm run user -- logout --email a@b.id
@@ -29,15 +29,17 @@ for (let i = 0; i < rest.length; i++) {
   else { flags[rest[i].slice(2)] = next; i++; }
 }
 
-// Tiga jenis akun, dua tingkat akses: Pemilik dan Admin (Tim Developer) = 'admin', Staff = 'penjaga'.
-const ROLES = { admin: 'admin', pemilik: 'admin', developer: 'admin', staff: 'penjaga', penjaga: 'penjaga' };
+// Empat jenis akun: Pemilik = 'pemilik', Admin (Tim Developer) = 'admin' (hak sama dengan Pemilik),
+// Staff = 'penjaga', Pegawai = 'pegawai'.
+const ROLES = { admin: 'admin', developer: 'admin', pemilik: 'pemilik', staff: 'penjaga', penjaga: 'penjaga', pegawai: 'pegawai' };
+const isTop = (r) => r === 'admin' || r === 'pemilik';
 const USAGE = `Perintah: list | add | update | passwd | unlock | logout | delete
 Contoh : npm run user -- add --name "Pak Budi" --email budi@contoh.id --role pemilik
-Role   : admin / pemilik / developer (akses penuh)  |  staff / penjaga (pesanan, pembayaran, menu)`;
+Role   : pemilik  |  admin / developer (hak sama dengan pemilik)  |  staff (tanpa kelola QRIS)  |  pegawai (management saja)`;
 
 const fail = (msg) => { console.error('Error: ' + msg); process.exit(1); };
 const need = (k) => (typeof flags[k] === 'string' && flags[k].trim() ? flags[k].trim() : fail(`--${k} wajib diisi.`));
-const roleOf = (v) => ROLES[String(v).toLowerCase()] ?? fail('--role harus: admin, pemilik, developer, staff, atau penjaga.');
+const roleOf = (v) => ROLES[String(v).toLowerCase()] ?? fail('--role harus: admin, pemilik, developer, staff, atau pegawai.');
 const genPassword = () => {
   const a = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
   return Array.from(crypto.getRandomValues(new Uint8Array(14)), (b) => a[b % a.length]).join('');
@@ -58,10 +60,10 @@ async function findUser() {
   return u ?? fail(`Akun ${email} tidak ditemukan.`);
 }
 async function assertOtherAdmin(id) {
-  const [{ n }] = await sql`SELECT count(*)::int AS n FROM users WHERE role = 'admin' AND id <> ${id}`;
-  if (n === 0) fail('Tidak boleh menghapus atau menurunkan satu-satunya akun admin.');
+  const [{ n }] = await sql`SELECT count(*)::int AS n FROM users WHERE role IN ('admin', 'pemilik') AND id <> ${id}`;
+  if (n === 0) fail('Tidak boleh menghapus atau menurunkan satu-satunya akun pemilik/admin.');
 }
-const roleLabel = (r) => (r === 'admin' ? 'admin (pemilik/developer)' : 'penjaga (staff)');
+const roleLabel = (r) => ({ pemilik: 'pemilik', admin: 'admin (tim developer)', penjaga: 'staff', pegawai: 'pegawai' }[r] || r);
 
 if (cmd === 'list') {
   const rows = await sql`SELECT id, name, email, role, password_changed_at, locked_until, created_at FROM users ORDER BY id`;
@@ -89,7 +91,7 @@ if (cmd === 'update') {
   if (flags.role) {
     const role = roleOf(flags.role);
     if (role !== u.role) {
-      if (u.role === 'admin') await assertOtherAdmin(u.id);
+      if (isTop(u.role) && !isTop(role)) await assertOtherAdmin(u.id);
       await sql`UPDATE users SET role = ${role}, token_version = token_version + 1 WHERE id = ${u.id}`;
       console.log(`Role diubah menjadi ${roleLabel(role)} (sesi login lama dicabut).`);
     }
@@ -128,7 +130,7 @@ if (cmd === 'logout') {
 if (cmd === 'delete') {
   const u = await findUser();
   if (!flags.yes) fail(`Tambahkan --yes untuk menghapus ${u.email} secara permanen.`);
-  if (u.role === 'admin') await assertOtherAdmin(u.id);
+  if (isTop(u.role)) await assertOtherAdmin(u.id);
   await sql`DELETE FROM users WHERE id = ${u.id}`;
   console.log(`Akun ${u.email} dihapus. Riwayat pembayaran tetap utuh (nama pengonfirmasi sudah tersimpan).`);
 }

@@ -36,6 +36,12 @@ async function authenticate(req, env, sql) {
   return u && u.token_version === payload.tv ? u : null;
 }
 
+// Tingkat akses: pegawai (1) < penjaga/Staff (2) < admin/Pemilik/Developer (3).
+// 'any' = semua akun login, 'staff' = Staff ke atas (menu, keuangan, Sampah, jumlah meja),
+// 'admin' = hanya Pemilik dan Admin (kelola QRIS). Pemilik dan Admin adalah akun terpisah dengan hak yang sama.
+const RANK = { pegawai: 1, penjaga: 2, pemilik: 3, admin: 3 };
+const NEED = { any: 1, staff: 2, admin: 3 };
+
 const routes = [];
 const route = (method, path, access, handler) =>
   routes.push({ method, access, handler, re: new RegExp('^' + path.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$') });
@@ -132,9 +138,9 @@ route('POST', '/api/auth/login', null, async ({ req, env, sql }) => {
 
 route('POST', '/api/auth/logout', null, async () => json({ ok: true }, 200, { 'set-cookie': cookie('', 0) }));
 
-route('GET', '/api/auth/me', 'staff', async ({ user }) => json(publicUser(user)));
+route('GET', '/api/auth/me', 'any', async ({ user }) => json(publicUser(user)));
 
-route('PATCH', '/api/auth/password', 'staff', async ({ req, env, sql, user }) => {
+route('PATCH', '/api/auth/password', 'any', async ({ req, env, sql, user }) => {
   const b = await readJson(req);
   const cur = String(b.currentPassword ?? ''), next = String(b.newPassword ?? '');
   const [u] = await sql`SELECT password_hash FROM users WHERE id = ${user.id}`;
@@ -149,13 +155,13 @@ route('PATCH', '/api/auth/password', 'staff', async ({ req, env, sql, user }) =>
 });
 
 /* ---------- STAF: PESANAN & PEMBAYARAN ---------- */
-route('GET', '/api/staff/counts', 'staff', async ({ sql }) => {
+route('GET', '/api/staff/counts', 'any', async ({ sql }) => {
   const [r] = await sql`SELECT count(*) FILTER (WHERE status = 'baru')::int AS baru,
       count(*) FILTER (WHERE status = 'siap')::int AS siap FROM orders`;
   return json(r);
 });
 
-route('GET', '/api/staff/orders', 'staff', async ({ sql, url }) => {
+route('GET', '/api/staff/orders', 'any', async ({ sql, url }) => {
   const status = ['baru', 'siap', 'lunas'].includes(url.searchParams.get('status')) ? url.searchParams.get('status') : 'baru';
   const rows = await sql`
     SELECT o.id, o.order_code AS code, o.table_number AS "table", o.customer_label AS name, o.notes, o.status, o.created_at,
@@ -165,7 +171,7 @@ route('GET', '/api/staff/orders', 'staff', async ({ sql, url }) => {
   return json(rows.map(mapOrder));
 });
 
-route('PATCH', '/api/staff/orders/:id', 'staff', async ({ req, sql, params }) => {
+route('PATCH', '/api/staff/orders/:id', 'any', async ({ req, sql, params }) => {
   const id = toInt(params.id), status = (await readJson(req)).status;
   let rows;
   if (status === 'siap') rows = await sql`UPDATE orders SET status = 'siap' WHERE id = ${id} AND status = 'baru'
@@ -176,7 +182,7 @@ route('PATCH', '/api/staff/orders/:id', 'staff', async ({ req, sql, params }) =>
   return json({ ok: true });
 });
 
-route('PATCH', '/api/staff/orders/:id/items/:itemId', 'staff', async ({ req, sql, params }) => {
+route('PATCH', '/api/staff/orders/:id/items/:itemId', 'any', async ({ req, sql, params }) => {
   const oid = toInt(params.id), iid = toInt(params.itemId), q = toInt((await readJson(req)).quantity);
   if (!(q >= 0 && q <= 99)) fail(400, 'Jumlah tidak valid.');
   const [o] = await sql`SELECT status FROM orders WHERE id = ${oid}`;
@@ -188,7 +194,7 @@ route('PATCH', '/api/staff/orders/:id/items/:itemId', 'staff', async ({ req, sql
   return json({ ok: true, cancelled: n === 0 });
 });
 
-route('POST', '/api/staff/orders/:id/payments', 'staff', async ({ req, sql, params, user }) => {
+route('POST', '/api/staff/orders/:id/payments', 'any', async ({ req, sql, params, user }) => {
   const id = toInt(params.id), b = await readJson(req);
   if (!['QRIS', 'Cash'].includes(b.method)) fail(400, 'Pilih metode pembayaran.');
   if (b.method === 'QRIS' && b.verified !== true) fail(400, 'Verifikasi pembayaran QRIS terlebih dahulu.');
@@ -204,7 +210,7 @@ route('POST', '/api/staff/orders/:id/payments', 'staff', async ({ req, sql, para
   return json({ ok: true }, 201);
 });
 
-route('GET', '/api/staff/payments', 'staff', async ({ sql }) => {
+route('GET', '/api/staff/payments', 'any', async ({ sql }) => {
   const rows = await sql`
     SELECT p.id, o.order_code AS code, o.table_number AS "table", o.customer_label AS name, o.notes, p.amount,
            p.method, p.confirmed_name AS by, p.paid_at,
@@ -215,7 +221,7 @@ route('GET', '/api/staff/payments', 'staff', async ({ sql }) => {
     method: r.method, by: r.by, paidAt: r.paid_at, items: r.items })));
 });
 
-route('GET', '/api/staff/finance', 'admin', async ({ env, sql }) => {
+route('GET', '/api/staff/finance', 'staff', async ({ env, sql }) => {
   const tz = env.TIMEZONE || 'Asia/Jakarta';
   const [t] = await sql`
     SELECT COALESCE(SUM(amount), 0)::int AS total,
@@ -229,7 +235,7 @@ route('GET', '/api/staff/finance', 'admin', async ({ env, sql }) => {
   return json({ ...t, monthly, tz });
 });
 
-route('GET', '/api/staff/finance/export', 'admin', async ({ env, sql }) => {
+route('GET', '/api/staff/finance/export', 'staff', async ({ env, sql }) => {
   const tz = env.TIMEZONE || 'Asia/Jakarta';
   const tx = await sql`
     SELECT p.paid_at, o.order_code AS code, o.customer_label AS name, o.table_number AS "table", p.amount, p.method,
@@ -249,13 +255,13 @@ route('GET', '/api/staff/finance/export', 'admin', async ({ env, sql }) => {
 });
 
 /* Gambar QRIS UMKM (disimpan di tabel settings, hanya dapat dilihat staf) */
-route('GET', '/api/staff/qris', 'staff', async ({ sql }) => {
+route('GET', '/api/staff/qris', 'any', async ({ sql }) => {
   const rows = await sql`SELECT key, value FROM settings WHERE key IN ('qris_image', 'qris_v')`;
   const m = Object.fromEntries(rows.map((r) => [r.key, r.value]));
   return json({ image: m.qris_image ? `/api/staff/qris/image?v=${m.qris_v || 0}` : null });
 });
 
-route('GET', '/api/staff/qris/image', 'staff', async ({ sql }) => {
+route('GET', '/api/staff/qris/image', 'any', async ({ sql }) => {
   const [r] = await sql`SELECT value FROM settings WHERE key = 'qris_image'`;
   const m = r && /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(r.value);
   if (!m) return new Response('Not found', { status: 404 });
@@ -279,7 +285,7 @@ route('PUT', '/api/staff/qris', 'admin', async ({ req, sql }) => {
   return json({ image: 'ok' });
 });
 
-route('PUT', '/api/staff/settings', 'admin', async ({ req, sql }) => {
+route('PUT', '/api/staff/settings', 'staff', async ({ req, sql }) => {
   const n = toInt((await readJson(req)).tables);
   if (!(n >= 1 && n <= 100)) fail(400, 'Jumlah meja harus 1 sampai 100.');
   await sql`INSERT INTO settings (key, value) VALUES ('table_count', ${String(n)})
@@ -288,7 +294,7 @@ route('PUT', '/api/staff/settings', 'admin', async ({ req, sql }) => {
 });
 
 /* ---------- STAF: MENU & KATEGORI ---------- */
-route('GET', '/api/staff/categories', 'staff', async ({ sql }) => {
+route('GET', '/api/staff/categories', 'any', async ({ sql }) => {
   const rows = await sql`SELECT id, name, menu_type AS type FROM menu_categories WHERE deleted_at IS NULL ORDER BY name`;
   return json(rows);
 });
@@ -313,7 +319,7 @@ route('DELETE', '/api/staff/categories/:id', 'staff', async ({ sql, params }) =>
   return json({ ok: true });
 });
 
-route('GET', '/api/staff/menus', 'staff', async ({ sql }) => {
+route('GET', '/api/staff/menus', 'any', async ({ sql }) => {
   const rows = await sql`
     SELECT m.id, m.name, m.price, m.description, m.emoji, m.is_available, (m.image_b64 IS NOT NULL) AS has_img,
            extract(epoch FROM m.updated_at)::int AS v, c.id AS cid, c.name AS cat, c.menu_type AS type
@@ -373,7 +379,7 @@ route('DELETE', '/api/staff/menus/:id', 'staff', async ({ sql, params }) => {
 });
 
 /* ---------- ADMIN: SAMPAH ---------- */
-route('GET', '/api/staff/trash', 'admin', async ({ sql }) => {
+route('GET', '/api/staff/trash', 'staff', async ({ sql }) => {
   const rows = await sql`
     SELECT m.id, m.name, m.price, m.emoji, m.deleted_at, (m.image_b64 IS NOT NULL) AS has_img,
            extract(epoch FROM m.updated_at)::int AS v, c.name AS cat, c.menu_type AS type
@@ -383,7 +389,7 @@ route('GET', '/api/staff/trash', 'admin', async ({ sql }) => {
     deletedAt: r.deleted_at, image: r.has_img ? `/api/public/menu/${r.id}/image?v=${r.v}` : null })));
 });
 
-route('POST', '/api/staff/trash/:id/restore', 'admin', async ({ sql, params }) => {
+route('POST', '/api/staff/trash/:id/restore', 'staff', async ({ sql, params }) => {
   const id = toInt(params.id);
   const [m] = await sql`SELECT m.category_id, c.menu_type, c.name, c.deleted_at AS cd
       FROM menus m JOIN menu_categories c ON c.id = m.category_id WHERE m.id = ${id} AND m.deleted_at IS NOT NULL`;
@@ -399,7 +405,7 @@ route('POST', '/api/staff/trash/:id/restore', 'admin', async ({ sql, params }) =
   return json({ ok: true });
 });
 
-route('DELETE', '/api/staff/trash/:id', 'admin', async ({ sql, params }) => {
+route('DELETE', '/api/staff/trash/:id', 'staff', async ({ sql, params }) => {
   await sql`DELETE FROM menus WHERE id = ${toInt(params.id)} AND deleted_at IS NOT NULL`;
   return json({ ok: true });
 });
@@ -422,7 +428,7 @@ export default {
       if (hit.access) {
         user = await authenticate(req, env, sql);
         if (!user) fail(401, 'Silakan login.');
-        if (hit.access === 'admin' && user.role !== 'admin') fail(403, 'Akses ditolak.');
+        if ((RANK[user.role] || 0) < NEED[hit.access]) fail(403, 'Akses ditolak.');
       }
       return await hit.handler({ req, env, sql, url, params, user });
     } catch (e) {

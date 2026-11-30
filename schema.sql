@@ -3,7 +3,7 @@ CREATE TABLE IF NOT EXISTS users (
   name TEXT NOT NULL,
   email TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('admin','penjaga')),
+  role TEXT NOT NULL CHECK (role IN ('admin','pemilik','penjaga','pegawai')),
   token_version INT NOT NULL DEFAULT 0,
   password_changed_at TIMESTAMPTZ,
   failed_count INT NOT NULL DEFAULT 0,
@@ -79,5 +79,9 @@ CREATE TABLE IF NOT EXISTS financial_entries (
   description TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+
+ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin','pemilik','penjaga','pegawai'));
 
 INSERT INTO settings (key, value) VALUES ('table_count', '12') ON CONFLICT (key) DO NOTHING;

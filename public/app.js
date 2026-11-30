@@ -4,7 +4,7 @@ const rp = (n) => 'Rp' + Number(n).toLocaleString('id-ID');
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const fmt = (t) => new Date(t).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
 const M = (h) => { $('#m').innerHTML = h ? `<div class="ov"><div class="sh">${h}</div></div>` : ''; };
-const ROLE = { admin: 'Admin/Pemilik', penjaga: 'Penjaga' };
+const ROLE = { pemilik: 'Pemilik', admin: 'Admin (Developer)', penjaga: 'Staff', pegawai: 'Pegawai' };
 
 let me = null, info = { name: 'UMKM', tables: 12, address: '', hours: '', contact: '' };
 let cat = '', cart = {}, D = {}, ITEMS = [], CATS = [], ORD = [], PAYS = [], FIN = null;
@@ -12,7 +12,11 @@ let pwOpen = false, pwMsg = '', lerr = '', tick = 0;
 let QR = { image: null }, curOrd = null, pend = Promise.resolve();
 const clampQ = (v) => Math.min(99, Math.max(1, parseInt(v, 10) || 1));
 const enq = (f) => (pend = pend.then(f).catch(onError));
-const admin = () => me && me.role === 'admin';
+const RANKS = { pegawai: 1, penjaga: 2, pemilik: 3, admin: 3 };
+const rank = () => (me && RANKS[me.role]) || 0;
+const staffUp = () => rank() >= 2; // Staff, Pemilik, Admin: menu, keuangan, Sampah, jumlah meja
+const owner = () => rank() >= 3; // Pemilik dan Admin: kelola QRIS
+const canMenu = staffUp;
 const cartN = () => Object.values(cart).reduce((a, c) => a + c.q, 0);
 const tot = (o) => o.items.reduce((a, i) => a + i.price * i.qty, 0);
 
@@ -34,10 +38,10 @@ const card = (m) => `<div class="c${m.available ? '' : ' off'}" data-a="item" da
 function sect(t, chips) {
   const L = t === 'food' ? 'Makanan' : 'Minuman';
   const all = ITEMS.filter((m) => m.type === t);
-  const cs = [...new Set([...all.map((m) => m.category), ...(me ? CATS.filter((c) => c.type === t).map((c) => c.name) : [])])];
+  const cs = [...new Set([...all.map((m) => m.category), ...(canMenu() ? CATS.filter((c) => c.type === t).map((c) => c.name) : [])])];
   if (!cs.includes(cat)) cat = '';
-  return `<div class="sec"><h3>Katalog ${L}</h3><span class="ga">${me && chips && cat ? `<button class="pl" data-a="dc" data-v="${t}">Hapus Kategori</button>` : ''}${me ? `<button class="b ad" data-a="new" data-v="${t}">+ Tambah ${L}</button>` : ''}</span></div>`
-    + (chips ? `<div class="ch">${['', ...cs].map((c) => `<button class="${c === cat ? 'on' : ''}" data-a="cat" data-v="${esc(c)}">${esc(c) || 'Semua'}</button>`).join('')}${me ? `<button data-a="nc" data-v="${t}">+ Kategori</button>` : ''}</div>` : '')
+  return `<div class="sec"><h3>Katalog ${L}</h3><span class="ga">${canMenu() && chips && cat ? `<button class="pl" data-a="dc" data-v="${t}">Hapus Kategori</button>` : ''}${canMenu() ? `<button class="b ad" data-a="new" data-v="${t}">+ Tambah ${L}</button>` : ''}</span></div>`
+    + (chips ? `<div class="ch">${['', ...cs].map((c) => `<button class="${c === cat ? 'on' : ''}" data-a="cat" data-v="${esc(c)}">${esc(c) || 'Semua'}</button>`).join('')}${canMenu() ? `<button data-a="nc" data-v="${t}">+ Kategori</button>` : ''}</div>` : '')
     + `<div class="g">${all.filter((m) => !chips || !cat || m.category === cat).map(card).join('') || '<p class="mu">Belum ada item.</p>'}</div>`;
 }
 
@@ -50,6 +54,11 @@ async function catalog(t) {
 function openItem(id, q) {
   const m = ITEMS.find((x) => x.id == id);
   M(`<div class="big">${m.image ? `<img src="${esc(m.image)}" alt="" style="max-width:100%;max-height:160px;border-radius:8px">` : esc(m.emoji || '🍽️')}</div><h3>${esc(m.name)}</h3><p class="mu">${esc(m.description)}</p><div class="r"><b>${rp(m.price)}</b><span class="st"><button data-a="qs" data-v="${id},-1">−</button><input class="qn" id="iq" type="number" inputmode="numeric" min="1" max="99" value="${q}" data-price="${m.price}"><button data-a="qs" data-v="${id},1">+</button></span></div><button class="b" id="addbtn" data-a="add" data-v="${id}">Tambah ke pesanan · ${rp(m.price * q)}</button><button class="b d" data-a="x">Tutup</button>`);
+}
+
+function viewItem(id) {
+  const m = ITEMS.find((x) => x.id == id);
+  M(`<div class="big">${m.image ? `<img src="${esc(m.image)}" alt="" style="max-width:100%;max-height:160px;border-radius:8px">` : esc(m.emoji || '🍽️')}</div><h3>${esc(m.name)}</h3><p class="mu">${esc(m.description)}</p><div class="r"><span>Kategori</span><b>${esc(m.category)}</b></div><div class="r"><span>Harga</span><b>${rp(m.price)}</b></div><div class="r"><span>Status</span><b>${m.available ? 'Tersedia' : 'Habis'}</b></div><button class="b d" data-a="x">Tutup</button>`);
 }
 
 function openCart(err = '') {
@@ -73,7 +82,7 @@ function openOrder(id) {
 
 function openPay(id, err = '') {
   const o = ORD.find((x) => x.id == id);
-  M(`<h3>Pembayaran ${o.code} · Meja ${o.table}</h3>${lines(o)}<div class="r"><b>Total</b><b>${rp(tot(o))}</b></div><div class="r"><span>Metode</span><span class="mt"><button class="b ad${D.meth === 'QRIS' ? '' : ' o'}" data-a="meth" data-v="${id},QRIS">QRIS</button><button class="b ad${D.meth === 'Cash' ? '' : ' o'}" data-a="meth" data-v="${id},Cash">Cash</button></span></div>${D.meth === 'QRIS' ? `<div class="im" style="max-width:260px;margin:10px auto">${QR.image ? `<img src="${esc(QR.image)}" alt="QRIS" style="object-fit:contain">` : '<small style="padding:12px;text-align:center">QRIS belum diunggah. Admin dapat mengunggahnya di tab Pembayaran.</small>'}</div><label><input type="checkbox" name="ver"${D.ver ? ' checked' : ''}>Saya sudah memverifikasi pembayaran masuk</label>` : ''}<p class="er">${esc(err)}</p><button class="b" data-a="pay" data-v="${id}">Konfirmasi Lunas</button><button class="b d" data-a="x">Tutup</button>`);
+  M(`<h3>Pembayaran ${o.code} · Meja ${o.table}</h3>${lines(o)}<div class="r"><b>Total</b><b>${rp(tot(o))}</b></div><div class="r"><span>Metode</span><span class="mt"><button class="b ad${D.meth === 'QRIS' ? '' : ' o'}" data-a="meth" data-v="${id},QRIS">QRIS</button><button class="b ad${D.meth === 'Cash' ? '' : ' o'}" data-a="meth" data-v="${id},Cash">Cash</button></span></div>${D.meth === 'QRIS' ? `<div class="im" style="max-width:260px;margin:10px auto">${QR.image ? `<img src="${esc(QR.image)}" alt="QRIS" style="object-fit:contain">` : '<small style="padding:12px;text-align:center">QRIS belum diunggah. Pemilik atau Admin dapat mengunggahnya di tab Pembayaran.</small>'}</div><label><input type="checkbox" name="ver"${D.ver ? ' checked' : ''}>Saya sudah memverifikasi pembayaran masuk</label>` : ''}<p class="er">${esc(err)}</p><button class="b" data-a="pay" data-v="${id}">Konfirmasi Lunas</button><button class="b d" data-a="x">Tutup</button>`);
 }
 
 function openForm(err = '') {
@@ -92,15 +101,15 @@ function openCat(err = '') {
 async function pesanan() {
   ORD = await api('staff/orders?status=baru');
   return `${ordList(ORD, 'vo', 'Lihat Pesanan')}`
-    + (admin() ? `<div class="cd"><h3>Pengaturan Meja</h3><label>Jumlah meja (1–100)<input name="tb" type="number" value="${info.tables}"></label><button class="b" data-a="svt">Simpan</button></div>` : '');
+    + (staffUp() ? `<div class="cd"><h3>Pengaturan Meja</h3><label>Jumlah meja (1–100)<input name="tb" type="number" value="${info.tables}"></label><button class="b" data-a="svt">Simpan</button></div>` : '');
 }
 async function bayar() {
   [ORD, QR] = await Promise.all([api('staff/orders?status=siap'), api('staff/qris')]);
-  return ordList(ORD, 'vp', 'Proses Pembayaran') + (admin() ? `<div class="cd"><h3>QRIS UMKM</h3><div class="im" style="max-width:260px;margin:6px auto">${QR.image ? `<img src="${esc(QR.image)}" alt="QRIS" style="object-fit:contain">` : '<small style="padding:12px;text-align:center">Belum ada gambar QRIS</small>'}</div><label>${QR.image ? 'Ganti' : 'Upload'} gambar QRIS<input type="file" name="qris" accept="image/*"></label>${QR.image ? '<button class="b o" data-a="qrisrm">Hapus QRIS</button>' : ''}</div>` : '');
+  return ordList(ORD, 'vp', 'Proses Pembayaran') + (owner() ? `<div class="cd"><h3>QRIS UMKM</h3><div class="im" style="max-width:260px;margin:6px auto">${QR.image ? `<img src="${esc(QR.image)}" alt="QRIS" style="object-fit:contain">` : '<small style="padding:12px;text-align:center">Belum ada gambar QRIS</small>'}</div><label>${QR.image ? 'Ganti' : 'Upload'} gambar QRIS<input type="file" name="qris" accept="image/*"></label>${QR.image ? '<button class="b o" data-a="qrisrm">Hapus QRIS</button>' : ''}</div>` : '');
 }
 
 async function riwayat() {
-  [PAYS, FIN] = await Promise.all([api('staff/payments'), admin() ? api('staff/finance') : null]);
+  [PAYS, FIN] = await Promise.all([api('staff/payments'), staffUp() ? api('staff/finance') : null]);
   const hari = new Date().toLocaleDateString('id-ID', { dateStyle: 'long', timeZone: FIN?.tz });
   const bulan = new Date().toLocaleDateString('id-ID', { month: 'long', year: 'numeric', timeZone: FIN?.tz });
   return (FIN ? `<div class="cd"><div class="sec" style="margin-top:0"><h3>Buku Keuangan</h3><button class="b ad" data-a="xl">⬇ Ekspor Excel</button></div><div class="r"><span>Total pemasukan</span><b>${rp(FIN.total)}</b></div><div class="r"><span>Pemasukan hari ini<br><small>${hari}</small></span><b>${rp(FIN.today)}</b></div><div class="r"><span>Pemasukan bulan ini<br><small>${bulan}</small></span><b>${rp(FIN.month)}</b></div><div class="r"><span>QRIS</span><span>${rp(FIN.qris)}</span></div><div class="r"><span>Cash</span><span>${rp(FIN.cash)}</span></div></div>` : '')
@@ -130,7 +139,7 @@ const GROUP = { menu: 'menu', makanan: 'menu', minuman: 'menu', pesanan: 'mgmt',
 function tabsFor(h, c) {
   const tab = (id, label, n) => `<a href="#${id}" class="${h === id ? 'on' : ''}">${label}${n ? `<em>${n}</em>` : ''}</a>`;
   if (GROUP[h] === 'menu') return `<div class="tabs">${tab('menu', 'Semua')}${tab('makanan', 'Makanan')}${tab('minuman', 'Minuman')}</div>`;
-  if (GROUP[h] === 'mgmt') return `<div class="tabs">${tab('pesanan', 'Pesanan', c.baru)}${tab('bayar', 'Pembayaran', c.siap)}${tab('riwayat', 'Riwayat')}${admin() ? tab('sampah', 'Sampah') : ''}</div>`;
+  if (GROUP[h] === 'mgmt') return `<div class="tabs">${tab('pesanan', 'Pesanan', c.baru)}${tab('bayar', 'Pembayaran', c.siap)}${tab('riwayat', 'Riwayat')}${staffUp() ? tab('sampah', 'Sampah') : ''}</div>`;
   return '';
 }
 
@@ -148,7 +157,7 @@ async function R() {
   const my = ++tick;
   let h = (location.hash || '#menu').slice(1);
   if (['pesanan', 'bayar', 'riwayat', 'sampah'].includes(h) && !me) h = 'login';
-  if (h === 'sampah' && me && !admin()) h = 'pesanan';
+  if (h === 'sampah' && me && !staffUp()) h = 'pesanan';
   const none = { baru: 0, siap: 0 };
   const cnt = me ? api('staff/counts').catch(() => none) : Promise.resolve(none);
   try {
@@ -170,6 +179,7 @@ const A = {
   x() { M(''); D = {}; curOrd = null; },
   item(v) {
     if (!me) return openItem(v, 1);
+    if (!canMenu()) return viewItem(v);
     const m = ITEMS.find((x) => x.id == v);
     D = { id: m.id, type: m.type, n: m.name, c: m.category, p: m.price, d: m.description, a: m.available, image: m.image, e: m.emoji };
     openForm();

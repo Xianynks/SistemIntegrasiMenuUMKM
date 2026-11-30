@@ -32,6 +32,7 @@ async function addUser(prefix, role) {
     ON CONFLICT (email) DO NOTHING RETURNING id`;
   console.log(res.length ? `Akun ${role} dibuat: ${email}` : `Akun ${email} sudah ada, dilewati.`);
 }
+await addUser('OWNER', 'pemilik');
 await addUser('ADMIN', 'admin');
 await addUser('STAFF', 'penjaga');
 
