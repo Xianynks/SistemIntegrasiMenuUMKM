@@ -47,10 +47,15 @@ CREATE TABLE IF NOT EXISTS orders (
   notes TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'baru' CHECK (status IN ('baru','siap','lunas','batal')),
   idem_key TEXT UNIQUE,
+  track_token TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders (status, id DESC);
+
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS track_token TEXT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_orders_track_token ON orders (track_token) WHERE track_token IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS order_items (
   id SERIAL PRIMARY KEY,

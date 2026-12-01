@@ -90,7 +90,7 @@ Disarankan menambah **Rate Limiting Rule** Cloudflare (Security → WAF) pada `P
 - Ekspor Excel memakai pustaka SheetJS dari cdnjs (butuh internet saat ekspor).
 
 ## Endpoint
-Publik: `GET /api/public/info|menu`, `GET /api/public/menu/:id/image`, `POST /api/public/orders`
+Publik: `GET /api/public/info|menu`, `GET /api/public/menu/:id/image`, `POST /api/public/orders`, `GET /api/public/orders/:token` (status pesanan untuk pembeli)
 Auth: `POST /api/auth/login|logout`, `GET /api/auth/me`, `PATCH /api/auth/password`
 Staf: `GET /api/staff/counts|orders|payments|categories|menus`, `PATCH /api/staff/orders/:id`, `PATCH /api/staff/orders/:id/items/:itemId`,
 `POST /api/staff/orders/:id/payments`, `POST|DELETE /api/staff/categories`, `POST|PUT|DELETE /api/staff/menus`
@@ -118,3 +118,10 @@ Skrip menolak menghapus atau menurunkan satu-satunya akun pemilik/admin.
 - **Otomatis dari GitHub:** Cloudflare dashboard, Workers & Pages, pilih Worker, Settings, Builds, Connect ke repo; production branch `main`, deploy command `npx wrangler deploy`.
 - **Rollback:** `npx wrangler rollback` atau dashboard, Deployments, pilih versi sebelumnya.
 - Perubahan struktur database tidak ikut ter-deploy; jalankan SQL `ALTER TABLE ...` di Neon SQL Editor.
+
+## Status pesanan untuk pembeli (versi 1: pesanan tetap terpisah)
+Setelah menekan Kirim Pesanan, pembeli dialihkan ke halaman status (stopwatch, "Pesanan Sedang Diproses", peringatan jangan tutup tab).
+Halaman memeriksa status tiap 5 detik selama tab terbuka dan berpindah otomatis: Diproses, Siap (bayar di kasir), Selesai, atau Dibatalkan.
+Kunci pelacak berupa token acak 64 karakter yang disimpan di tab itu (sessionStorage), jadi menutup tab mengakhiri pemantauan.
+Pesanan tambahan dari meja yang sama menjadi pesanan baru tersendiri.
+**Penting saat memperbarui ke versi ini:** jalankan `npm run db:init` SEBELUM deploy, karena tabel `orders` mendapat kolom `track_token`.

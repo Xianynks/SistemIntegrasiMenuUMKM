@@ -10,6 +10,10 @@ let me = null, info = { name: 'UMKM', tables: 12, address: '', hours: '', contac
 let cat = '', cart = {}, D = {}, ITEMS = [], CATS = [], ORD = [], PAYS = [], FIN = null;
 let pwOpen = false, pwMsg = '', lerr = '', tick = 0;
 let QR = { image: null }, curOrd = null, pend = Promise.resolve();
+let TRACK = null, ST = null, pollTimer = null; // pesanan yang sedang dipantau pembeli (disimpan per tab)
+const TK = 'umkm_track';
+const loadTrack = () => { try { return JSON.parse(sessionStorage.getItem(TK)); } catch (e) { return null; } };
+const saveTrack = (t) => { TRACK = t; try { if (t) sessionStorage.setItem(TK, JSON.stringify(t)); else sessionStorage.removeItem(TK); } catch (e) { /* abaikan */ } };
 const clampQ = (v) => Math.min(99, Math.max(1, parseInt(v, 10) || 1));
 const enq = (f) => (pend = pend.then(f).catch(onError));
 const RANKS = { pegawai: 1, penjaga: 2, pemilik: 3, admin: 3 };
@@ -133,6 +137,43 @@ async function about() {
 
 const loginView = () => `<div class="cd"><h3>Login Staf</h3><label>Email<input name="email" type="email" autocomplete="username"></label><label>Password<input name="pw" type="password" autocomplete="current-password"></label><p class="er">${esc(lerr)}</p><button class="b" data-a="login">Masuk</button></div>`;
 
+/* ---------- halaman status pesanan (pembeli) ---------- */
+const STAT = {
+  baru: { ic: '⏱️', t: 'Pesanan Sedang Diproses', sub: '', warn: true },
+  siap: { ic: '🔔', t: 'Pesanan Siap', sub: 'Silakan lakukan pembayaran di kasir.', warn: true },
+  lunas: { ic: '✅', t: 'Pesanan Selesai', sub: 'Terima kasih! Pembayaran sudah dikonfirmasi.', warn: false },
+  batal: { ic: '❌', t: 'Pesanan Dibatalkan', sub: 'Pesanan ini dibatalkan oleh pihak UMKM. Silakan hubungi kasir atau pesan kembali.', warn: false },
+};
+
+function statusHtml(s) {
+  const k = STAT[s.status] || STAT.baru;
+  return `<div class="stat${k.warn ? '' : ' done'}"><div class="ic">${k.ic}</div><h2>${k.t}</h2>${k.sub ? `<p class="mu">${k.sub}</p>` : ''}${k.warn ? '<ul class="warn"><li><b>Jangan tutup tab</b></li><li>Jika tab ditutup, maka Anda tidak bisa mendapat kabar pesanan Anda</li></ul>' : ''}<p class="mu" id="conn"></p></div>`
+    + `<div class="cd"><div class="r"><b>${esc(s.code)} · Meja ${esc(s.table)}</b><span class="mu">${esc(s.name)}</span></div>${lines(s)}<div class="r"><b>Total</b><b>${rp(s.total)}</b></div></div>`
+    + (k.warn ? '' : '<button class="b" data-a="stdone">Kembali ke Menu</button>');
+}
+
+async function status() {
+  if (!TRACK) return '<div class="stat done"><div class="ic">🧾</div><h2>Tidak ada pesanan aktif</h2><p class="mu">Silakan pilih menu dan kirim pesanan terlebih dahulu.</p></div><a class="b" href="#menu">Ke Menu</a>';
+  try { ST = await api('public/orders/' + TRACK.token); }
+  catch (e) { if (e.status === 404) { saveTrack(null); return status(); } throw e; }
+  return statusHtml(ST);
+}
+
+function stopPoll() { clearInterval(pollTimer); pollTimer = null; }
+async function pollOnce() {
+  if (!TRACK || document.hidden || (location.hash || '').slice(1) !== 'status') return;
+  try {
+    const s = await api('public/orders/' + TRACK.token);
+    if (JSON.stringify(s) !== JSON.stringify(ST)) { ST = s; $('#app').innerHTML = statusHtml(s); }
+    const c = $('#conn'); if (c) c.textContent = '';
+    if (s.status === 'lunas' || s.status === 'batal') stopPoll();
+  } catch (e) {
+    if (e.status === 404) { saveTrack(null); stopPoll(); return R(); }
+    const c = $('#conn'); if (c) c.textContent = 'Koneksi terputus, mencoba menyambung kembali…';
+  }
+}
+function startPoll() { stopPoll(); if (ST && (ST.status === 'baru' || ST.status === 'siap')) pollTimer = setInterval(pollOnce, 5000); }
+
 /* ---------- navigasi & render ---------- */
 const GROUP = { menu: 'menu', makanan: 'menu', minuman: 'menu', pesanan: 'mgmt', bayar: 'mgmt', riwayat: 'mgmt', sampah: 'mgmt' };
 
@@ -151,22 +192,30 @@ function nav(h, c) {
   $('#nv').innerHTML = t.map((x) => `<a href="#${x[0]}" class="${g === x[1] ? 'on' : ''}"><i>${x[2]}</i>${x[3]}${x[4] ? `<em>${x[4]}</em>` : ''}</a>`).join('');
 }
 
-const PAGES = { menu: () => catalog(), makanan: () => catalog('food'), minuman: () => catalog('drink'), about, login: async () => loginView(), pesanan, bayar, riwayat, sampah };
+const PAGES = { menu: () => catalog(), makanan: () => catalog('food'), minuman: () => catalog('drink'), about, login: async () => loginView(), pesanan, bayar, riwayat, sampah, status };
 
 async function R() {
   const my = ++tick;
   let h = (location.hash || '#menu').slice(1);
   if (['pesanan', 'bayar', 'riwayat', 'sampah'].includes(h) && !me) h = 'login';
   if (h === 'sampah' && me && !staffUp()) h = 'pesanan';
+  document.body.classList.toggle('statusmode', h === 'status');
   const none = { baru: 0, siap: 0 };
   const cnt = me ? api('staff/counts').catch(() => none) : Promise.resolve(none);
+  // Spanduk "pesanan aktif" di halaman lain bagi pembeli yang pesanannya belum selesai
+  const act = !me && TRACK && h !== 'status'
+    ? api('public/orders/' + TRACK.token).then((s) => (s.status === 'baru' || s.status === 'siap' ? s : null)).catch(() => null)
+    : Promise.resolve(null);
   try {
-    const [html, c] = await Promise.all([(PAGES[h] || PAGES.menu)(), cnt]);
+    const [html, c, a] = await Promise.all([(PAGES[h] || PAGES.menu)(), cnt, act]);
     if (my !== tick) return;
-    $('#app').innerHTML = tabsFor(h, c) + html;
+    const banner = a ? `<a class="banner" href="#status">⏱️ Pesanan ${esc(a.code)} ${a.status === 'siap' ? 'siap, silakan bayar' : 'sedang diproses'} · Lihat status</a>` : '';
+    $('#app').innerHTML = banner + tabsFor(h, c) + html;
     nav(h, c);
+    if (h === 'status') startPoll(); else stopPoll();
   } catch (e) {
     if (my !== tick) return;
+    stopPoll();
     if (e.status === 401) { me = null; location.hash = '#login'; return R(); }
     $('#app').innerHTML = tabsFor(h, none) + `<p class="er">${esc(e.message === 'Failed to fetch' ? 'Tidak ada koneksi internet.' : e.message)}</p>`;
     nav(h, none);
@@ -195,11 +244,13 @@ const A = {
     if (!(D.name || '').trim()) return openCart('Nama pemesan wajib diisi.');
     try {
       const r = await api('public/orders', { method: 'POST', body: { customerLabel: D.name, tableNumber: D.table, notes: D.notes, idempotencyKey: D.idem, items: Object.values(cart).map((c) => ({ menuId: c.m.id, quantity: c.q })) } });
-      cart = {}; D = {};
-      M(`<h3>Pesanan terkirim ✔</h3><p>Kode ${esc(r.code)} · Meja ${esc(r.table)}. Pihak UMKM akan memproses pesanan Anda.</p><button class="b" data-a="x">Tutup</button>`); R();
+      saveTrack({ token: r.token, code: r.code });
+      cart = {}; D = {}; M('');
+      if ((location.hash || '') === '#status') R(); else location.hash = '#status';
     } catch (e) { openCart(e.message === 'Failed to fetch' ? 'Koneksi terputus. Pesanan belum terkirim, coba lagi.' : e.message); }
   },
   go() { location.hash = '#login'; },
+  stdone() { saveTrack(null); ST = null; location.hash = '#menu'; },
   async login() {
     try { me = await api('auth/login', { method: 'POST', body: { email: D.email, password: D.pw } }); lerr = ''; D = {}; location.hash = '#pesanan'; R(); }
     catch (e) { lerr = e.message; D = {}; R(); }
@@ -344,9 +395,11 @@ document.addEventListener('change', (e) => {
   };
   fr.readAsDataURL(t.files[0]);
 });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pollOnce(); });
 window.addEventListener('hashchange', () => { cat = ''; pwOpen = false; pwMsg = ''; lerr = ''; D = {}; R(); });
 
 (async () => {
+  TRACK = loadTrack();
   try { [info, me] = await Promise.all([api('public/info'), api('auth/me').catch(() => null)]); } catch (e) { /* tetap tampil dengan data bawaan */ }
   $('#bn').textContent = '🍜 ' + info.name;
   document.title = info.name + ' · Katalog & Pemesanan';

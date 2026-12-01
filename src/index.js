@@ -107,18 +107,32 @@ route('POST', '/api/public/orders', null, async ({ req, sql }) => {
   if (rows.length !== ids.length) fail(409, 'Ada menu yang sudah tidak tersedia. Muat ulang halaman.');
   const idem = typeof b.idempotencyKey === 'string' && /^[\w-]{8,64}$/.test(b.idempotencyKey) ? b.idempotencyKey : null;
   if (idem) {
-    const [dup] = await sql`SELECT order_code FROM orders WHERE idem_key = ${idem}`;
-    if (dup) return json({ code: dup.order_code, table });
+    const [dup] = await sql`SELECT order_code, track_token FROM orders WHERE idem_key = ${idem}`;
+    if (dup) return json({ code: dup.order_code, table, token: dup.track_token });
   }
   const [{ id: oid }] = await sql`SELECT nextval('orders_id_seq') AS id`;
   const code = 'ORD-' + String(oid).padStart(4, '0');
+  const token = (crypto.randomUUID() + crypto.randomUUID()).replace(/-/g, ''); // rahasia pelacak status, 64 karakter hex
   await sql.transaction([
-    sql`INSERT INTO orders (id, order_code, table_number, customer_label, notes, idem_key)
-        VALUES (${oid}, ${code}, ${table}, ${label}, ${str(b.notes, 200)}, ${idem})`,
+    sql`INSERT INTO orders (id, order_code, table_number, customer_label, notes, idem_key, track_token)
+        VALUES (${oid}, ${code}, ${table}, ${label}, ${str(b.notes, 200)}, ${idem}, ${token})`,
     ...rows.map((r) => sql`INSERT INTO order_items (order_id, menu_id, menu_name, unit_price, quantity)
         VALUES (${oid}, ${r.id}, ${r.name}, ${r.price}, ${want.get(r.id)})`),
   ]);
-  return json({ code, table, total: rows.reduce((a, r) => a + r.price * want.get(r.id), 0) }, 201);
+  return json({ code, table, token, total: rows.reduce((a, r) => a + r.price * want.get(r.id), 0) }, 201);
+});
+
+// Status pesanan untuk pembeli tanpa login. Token acak yang diterima saat memesan bertindak sebagai kunci.
+route('GET', '/api/public/orders/:token', null, async ({ sql, params }) => {
+  if (!/^[a-f0-9]{64}$/.test(params.token)) fail(404, 'Pesanan tidak ditemukan.');
+  const [o] = await sql`
+    SELECT o.order_code AS code, o.table_number AS "table", o.customer_label AS name, o.status, o.created_at,
+      COALESCE((SELECT json_agg(json_build_object('name', i.menu_name, 'price', i.unit_price, 'qty', i.quantity) ORDER BY i.id)
+                FROM order_items i WHERE i.order_id = o.id), '[]'::json) AS items
+    FROM orders o WHERE o.track_token = ${params.token}`;
+  if (!o) fail(404, 'Pesanan tidak ditemukan.');
+  return json({ code: o.code, table: o.table, name: o.name, status: o.status, createdAt: o.created_at, items: o.items,
+    total: o.items.reduce((a, i) => a + i.price * i.qty, 0) });
 });
 
 /* ---------- AUTENTIKASI ---------- */
